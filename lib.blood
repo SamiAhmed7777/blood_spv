@@ -1,0 +1,193 @@
+/// Simplified Payment Verification in pure Blood: 80-byte header parsing,
+/// proof-of-work target math, header-chain linking, and merkle inclusion proofs.
+///
+/// Nothing here needs a private key or a signature check, so the whole package
+/// is pure: no `needs`, no `ffi`. It depends only on `std.crypto.sha256` and
+/// the first-party `uint` package for 256-bit targets.
+///
+/// Byte order: `Header` fields keep Bitcoin's wire order, so `header_hash`
+/// returns the internal (little-endian) digest. `hash_hex` reverses it into the
+/// block ID form explorers print.
+///
+/// Not an audited component: it verifies proofs, it does not replace a full
+/// node's consensus validation.
+namespace spv
+
+/// Length in bytes of a serialized block header.
+pub const HEADER_LEN: u64 = 80
+
+/// Length in bytes of a block hash or transaction id.
+pub const HASH_LEN: u64 = 32
+
+/// A header or proof that cannot be interpreted.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// A header must be exactly 80 bytes.
+    BadLength { len: u64 }
+    /// The compact `bits` field is negative or encodes no usable target.
+    BadBits { bits: u32 }
+}
+
+/// An 80-byte Bitcoin-style block header. Not `Copy`: it is past the 64-byte
+/// limit, so it moves and parameters borrow it.
+@derive(Eq)
+pub struct Header {
+    version: u32
+    prev_block: [u8; 32]
+    merkle_root: [u8; 32]
+    timestamp: u32
+    bits: u32
+    nonce: u32
+}
+
+/// A little-endian `u32` from four bytes.
+fn read_u32_le(b: [u8], at: u64) -> u32 {
+    b[at].to_u32()
+        | (b[at + 1u64].to_u32() << 8u32)
+        | (b[at + 2u64].to_u32() << 16u32)
+        | (b[at + 3u64].to_u32() << 24u32)
+}
+
+/// Append a little-endian `u32`.
+fn push_u32_le(mut out: Vec<u8>, x: u32) {
+    out.push((x & 255u32).to_u8())
+    out.push(((x >> 8u32) & 255u32).to_u8())
+    out.push(((x >> 16u32) & 255u32).to_u8())
+    out.push(((x >> 24u32) & 255u32).to_u8())
+}
+
+/// Parse a serialized header. Fails with `.BadLength` unless it is 80 bytes.
+pub fn parse_header(bytes: [u8]) -> Header fails { Error } {
+    if bytes.len() != HEADER_LEN {
+        fail Error.BadLength { len: bytes.len() }
+    }
+    let prev: [u8; 32] = [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let root: [u8; 32] = [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0..32u64 {
+        prev[i] = bytes[4u64 + i]
+        root[i] = bytes[36u64 + i]
+    }
+    Header {
+        version: read_u32_le(bytes, 0),
+        prev_block: prev,
+        merkle_root: root,
+        timestamp: read_u32_le(bytes, 68),
+        bits: read_u32_le(bytes, 72),
+        nonce: read_u32_le(bytes, 76),
+    }
+}
+
+/// Serialize a header back to its 80 wire bytes.
+pub fn serialize(h: Header) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(HEADER_LEN)
+    push_u32_le(mut out, h.version)
+    for i in 0..32u64 {
+        out.push(h.prev_block[i])
+    }
+    for i in 0..32u64 {
+        out.push(h.merkle_root[i])
+    }
+    push_u32_le(mut out, h.timestamp)
+    push_u32_le(mut out, h.bits)
+    push_u32_le(mut out, h.nonce)
+    out
+}
+
+/// The double-SHA-256 block hash in internal (little-endian) byte order.
+pub fn header_hash(h: Header) -> [u8; 32] {
+    let raw = serialize(h)
+    std.crypto.sha256(std.crypto.sha256(raw))
+}
+
+/// The block hash as explorers print it: reversed, lowercase hex.
+pub fn hash_hex(h: Header) -> str {
+    let digest = header_hash(h)
+    let rev: Vec<u8> = Vec.with_capacity(HASH_LEN)
+    loop (k: u64 = HASH_LEN) {
+        if k == 0u64 {
+            break
+        } else {
+            rev.push(digest[k - 1u64])
+            continue(k - 1u64)
+        }
+    }
+    std.enc.hex_str(rev)
+}
+
+/// The 256-bit target encoded by a compact `bits` field.
+///
+/// Fails with `.BadBits` when the sign bit is set (a negative target is never
+/// valid), when the mantissa is zero, or when the exponent would shift past 256
+/// bits.
+pub fn target_from_bits(bits: u32) -> uint.U256 fails { Error } {
+    if (bits & 0x00800000u32) != 0u32 {
+        fail Error.BadBits { bits }
+    }
+    let exponent = (bits >> 24u32) & 255u32
+    let mantissa = bits & 0x007fffffu32
+    if mantissa == 0u32 || exponent > 32u32 {
+        fail Error.BadBits { bits }
+    }
+    let base = uint.U256.from_u64(mantissa.to_u64())
+    if exponent >= 3u32 {
+        uint.U256.shl(base, 8u64 * (exponent - 3u32).to_u64())
+    } else {
+        uint.U256.shr(base, 8u64 * (3u32 - exponent).to_u64())
+    }
+}
+
+/// Does this header meet the proof-of-work target its own `bits` field claims?
+///
+/// This checks the hash against the target; it does not check that the target
+/// itself is the one consensus requires at that height (that is retarget logic).
+pub fn check_pow(h: Header) -> bool {
+    let target = target_from_bits(h.bits) ?? uint.U256.ZERO
+    if uint.U256.is_zero(target) {
+        false
+    } else {
+        uint.U256.le(uint.U256.from_le_bytes(header_hash(h)), target)
+    }
+}
+
+/// Does `next` build directly on `prev`?
+pub fn links(prev: Header, next: Header) -> bool {
+    uint.U256.from_le_bytes(header_hash(prev)) == uint.U256.from_le_bytes(next.prev_block)
+}
+
+/// Verify a merkle inclusion proof: `txid` at leaf position `index` under
+/// `root`, given the sibling hashes from leaf to root.
+///
+/// Siblings are in internal byte order, one per tree level, and must already
+/// carry Bitcoin's duplicate rule (a lone last node is paired with itself).
+pub fn verify_merkle(
+    root: [u8; 32],
+    txid: [u8; 32],
+    siblings: [[u8; 32]],
+    index: u64,
+) -> bool {
+    let h = txid
+    let i = index
+    for s in siblings {
+        let pair: Vec<u8> = Vec.with_capacity(64)
+        if i % 2u64 == 0u64 {
+            for k in 0..32u64 {
+                pair.push(h[k])
+            }
+            for k in 0..32u64 {
+                pair.push(s[k])
+            }
+        } else {
+            for k in 0..32u64 {
+                pair.push(s[k])
+            }
+            for k in 0..32u64 {
+                pair.push(h[k])
+            }
+        }
+        h = std.crypto.sha256(std.crypto.sha256(pair))
+        i = i / 2u64
+    }
+    uint.U256.from_le_bytes(h) == uint.U256.from_le_bytes(root)
+}

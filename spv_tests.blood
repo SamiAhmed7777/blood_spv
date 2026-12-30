@@ -1,0 +1,109 @@
+/// Conformance tests against real Bitcoin mainnet data:
+/// - genesis, block 1 and block 170 headers, checked against their block IDs
+/// - block 170's two transactions, whose merkle root is the header's root
+/// - block 100000's transaction 2 with its two-level merkle branch
+///
+/// Run: `blood test`
+namespace spv
+
+fn hash32(hex: str) -> [u8; 32] fails { std.Malformed } {
+    let v = std.enc.hex_decode_vec(hex)?
+    let out: [u8; 32] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    for i in 0..32u64 {
+        out[i] = v[i]
+    }
+    out
+}
+
+/// A transaction id as explorers print it (display order), reversed to the
+/// internal byte order that merkle proofs and headers use.
+fn txid32(hex: str) -> [u8; 32] fails { std.Malformed } {
+    let v = std.enc.hex_decode_vec(hex)?
+    let out: [u8; 32] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    for i in 0..32u64 {
+        out[31u64 - i] = v[i]
+    }
+    out
+}
+
+fn header(hex: str) -> Header fails { std.Malformed, Error } {
+    parse_header(std.enc.hex_decode_vec(hex)?)?
+}
+
+test "genesis header parses, hashes to its block id, and meets its target" {
+    let g = header("0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c")?
+    assert hash_hex(g) == "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+    assert g.version == 1u32
+    assert g.timestamp == 1231006505u32
+    assert g.bits == 0x1d00ffffu32
+    assert g.nonce == 2083236893u32
+    assert check_pow(g)
+    assert serialize(g).len() == 80u64
+}
+
+test "block 1 links to genesis" {
+    let g = header("0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c")?
+    let b1 = header("010000006fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000982051fd1e4ba744bbbe680e1fee14677ba1a3c3540bf7b1cdb606e857233e0e61bc6649ffff001d01e36299")?
+    assert hash_hex(b1) == "00000000839a8e6886ab5951d76f411475428afc90947ee320161bbf18eb6048"
+    assert links(g, b1)
+    assert !links(b1, g)
+    assert check_pow(b1)
+}
+
+test "block 170: merkle root is the hash of its two transactions" {
+    let b = header("0100000055bd840a78798ad0da853f68974f3d183e2bd1db6a842c1feecf222a00000000ff104ccb05421ab93e63f8c3ce5c2c2e9dbb37de2764b3a3175c8166562cac7d51b96a49ffff001d283e9e70")?
+    assert hash_hex(b) == "00000000d1145790a8694403d4063f323d499e655c83426834d4ce2f8dd4a2ee"
+    assert check_pow(b)
+    // Leaf 1 of two: its single sibling is transaction 0.
+    let sibs: Vec<[u8; 32]> = []
+    sibs.push(txid32("b1fea52486ce0c62bb442b530a3f0132b826c74e473d1f2c220bfa78111c5082")?)
+    assert verify_merkle(b.merkle_root, txid32("f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16")?, sibs, 1u64)
+}
+
+test "block 100000: a two-level merkle branch for transaction 2" {
+    let b = header("0100000050120119172a610421a6c3011dd330d9df07b63616c2cc1f1cd00200000000006657a9252aacd5c0b2940996ecff952228c3067cc38d4885efb5a4ac4247e9f337221b4d4c86041b0f2b5710")?
+    assert hash_hex(b) == "000000000003ba27aa200b1cecaad478d2b00432346c3f1f3986da1afd33e506"
+    assert check_pow(b)
+    let sibs: Vec<[u8; 32]> = []
+    sibs.push(hash32("1d0cb83721529a062d9675b98d6e5c587e4a770fc84ed00abc5a5de04568a6e9")?)
+    sibs.push(hash32("15b88c5107195bf09eb9da89b83d95b3d070079a3c5c5d3d17d0dcd873fbdacc")?)
+    let txid = txid32("6359f0868171b1d194cbee1af2f16ea598ae8fad666d9b012c8ed2b79a236ec4")?
+    assert verify_merkle(b.merkle_root, txid, sibs, 2u64)
+    // A branch only proves the position it was built for.
+    assert !verify_merkle(b.merkle_root, txid, sibs, 3u64)
+    assert !verify_merkle(b.merkle_root, txid, sibs, 0u64)
+}
+
+test "a tampered sibling or txid breaks the proof" {
+    let b = header("0100000050120119172a610421a6c3011dd330d9df07b63616c2cc1f1cd00200000000006657a9252aacd5c0b2940996ecff952228c3067cc38d4885efb5a4ac4247e9f337221b4d4c86041b0f2b5710")?
+    let sibs: Vec<[u8; 32]> = []
+    sibs.push(hash32("1d0cb83721529a062d9675b98d6e5c587e4a770fc84ed00abc5a5de04568a6e9")?)
+    sibs.push(hash32("15b88c5107195bf09eb9da89b83d95b3d070079a3c5c5d3d17d0dcd873fbdacc")?)
+    let txid = txid32("6359f0868171b1d194cbee1af2f16ea598ae8fad666d9b012c8ed2b79a236ec4")?
+    assert verify_merkle(b.merkle_root, txid, sibs, 2u64)
+    // Flip the last byte of the top sibling.
+    let bad_sibs: Vec<[u8; 32]> = []
+    bad_sibs.push(hash32("1d0cb83721529a062d9675b98d6e5c587e4a770fc84ed00abc5a5de04568a6e9")?)
+    let top = hash32("15b88c5107195bf09eb9da89b83d95b3d070079a3c5c5d3d17d0dcd873fbdacc")?
+    top[31] = top[31] ^ 1u8
+    bad_sibs.push(top)
+    assert !verify_merkle(b.merkle_root, txid, bad_sibs, 2u64)
+    // A different transaction at the same position also fails.
+    let other = txid32("f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16")?
+    assert !verify_merkle(b.merkle_root, other, sibs, 2u64)
+}
+
+test "malformed input is refused" {
+    let short = try { parse_header(std.bytes.of_str("abc"))?; 0u64 } catch { Error.BadLength { len } => len, Error.BadBits { .. } => 99u64 }
+    assert short == 3u64
+    // Negative (sign bit set) and zero-mantissa compact targets are invalid.
+    let neg = try { let _t = target_from_bits(0x1d80ffffu32)?; false } catch { Error.BadBits { .. } => true, Error.BadLength { .. } => false }
+    assert neg
+    let zero_mant = try { let _t = target_from_bits(0x1d000000u32)?; false } catch { Error.BadBits { .. } => true, Error.BadLength { .. } => false }
+    assert zero_mant
+}
+
+test "compact bits expand to the mainnet difficulty-1 target" {
+    let t = target_from_bits(0x1d00ffffu32)?
+    assert std.enc.hex_str(uint.U256.to_be_bytes(t)) == "00000000ffff0000000000000000000000000000000000000000000000000000"
+}
