@@ -11,7 +11,7 @@
 ///
 /// Not an audited component: it verifies proofs, it does not replace a full
 /// node's consensus validation.
-namespace spv
+namespace blood_spv
 
 /// Length in bytes of a serialized block header.
 pub const HEADER_LEN: u64 = 80

@@ -17,14 +17,14 @@ blood pkg add github:SamiAhmed7777/blood_spv@v0.1.0
 ## API
 
 ```blood
-spv.parse_header(bytes: [u8]) -> Header fails { Error }   // exactly 80 bytes
-spv.serialize(h: Header) -> Vec<u8>                       // back to 80 wire bytes
-spv.header_hash(h: Header) -> [u8; 32]                    // SHA-256d, internal byte order
-spv.hash_hex(h: Header) -> str                            // reversed, as explorers print it
-spv.target_from_bits(bits: u32) -> uint.U256 fails { Error }
-spv.check_pow(h: Header) -> bool                          // hash <= target from its own bits
-spv.links(prev: Header, next: Header) -> bool             // next.prev_block == hash(prev)
-spv.verify_merkle(root: [u8; 32], txid: [u8; 32], siblings: [[u8; 32]], index: u64) -> bool
+blood_spv.parse_header(bytes: [u8]) -> Header fails { Error }   // exactly 80 bytes
+blood_spv.serialize(h: Header) -> Vec<u8>                       // back to 80 wire bytes
+blood_spv.header_hash(h: Header) -> [u8; 32]                    // SHA-256d, internal byte order
+blood_spv.hash_hex(h: Header) -> str                            // reversed, as explorers print it
+blood_spv.target_from_bits(bits: u32) -> uint.U256 fails { Error }
+blood_spv.check_pow(h: Header) -> bool                          // hash <= target from its own bits
+blood_spv.links(prev: Header, next: Header) -> bool             // next.prev_block == hash(prev)
+blood_spv.verify_merkle(root: [u8; 32], txid: [u8; 32], siblings: [[u8; 32]], index: u64) -> bool
 
 pub const HEADER_LEN: u64   // 80
 pub const HASH_LEN: u64     // 32

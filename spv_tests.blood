@@ -4,7 +4,7 @@
 /// - block 100000's transaction 2 with its two-level merkle branch
 ///
 /// Run: `blood test`
-namespace spv
+namespace blood_spv
 
 fn hash32(hex: str) -> [u8; 32] fails { std.Malformed } {
     let v = std.enc.hex_decode_vec(hex)?
