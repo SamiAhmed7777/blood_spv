@@ -11,7 +11,7 @@ multi-coin daemon builds on.
 ## Install
 
 ```sh
-blood pkg add github:SamiAhmed7777/blood-spv@v0.1.0
+blood pkg add github:SamiAhmed7777/blood_spv@v0.1.0
 ```
 
 ## API
@@ -73,7 +73,7 @@ Real Bitcoin mainnet data, not synthetic:
 
 ## Related
 
-- [blood-base58](https://github.com/SamiAhmed7777/blood-base58) — address encoding
-- [blood-ripemd160](https://github.com/SamiAhmed7777/blood-ripemd160) — `hash160` for address payloads
+- [blood-base58](https://github.com/SamiAhmed7777/blood_base58) — address encoding
+- [blood-ripemd160](https://github.com/SamiAhmed7777/blood_ripemd160) — `hash160` for address payloads
 
 MIT licensed.
